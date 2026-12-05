@@ -2,248 +2,191 @@
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { selectBaseStyles } from '@/components/ui/formStyles';
 import { Input } from '@/components/ui/Input';
 import { Notice } from '@/components/ui/Notice';
 import { getErrorMessage } from '@/lib/webui/api/client';
-import type { GroupSummary } from '@/lib/webui/api/types';
-import { createCancelableEffect } from '@/lib/webui/cancelableEffect';
 import { createGroup, joinGroup } from '@/lib/webui/mutations/groups';
 import { acceptInvite } from '@/lib/webui/mutations/invites';
-import { fetchGroups } from '@/lib/webui/queries/groups';
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import { useState, type FormEvent } from 'react';
+import { z } from 'zod';
 
-export function GroupsClient() {
-  const [groups, setGroups] = useState<GroupSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [location, setLocation] = useState('');
-  const [visibility, setVisibility] = useState<'open' | 'invite_only'>('open');
-  const [joinId, setJoinId] = useState('');
-  const [inviteToken, setInviteToken] = useState('');
-  const [busy, setBusy] = useState(false);
-  const requestVersion = useRef(0);
+type JoinedGroup = {
+  id: string;
+  name: string;
+  participating: boolean;
+};
 
-  const hasGroups = groups.length > 0;
+const groupIdSchema = z.uuid();
 
-  const loadGroups = useCallback(async (signal?: AbortSignal) => {
-    const version = ++requestVersion.current;
-    const isCurrent = () => !signal?.aborted && version === requestVersion.current;
-    try {
-      const data = await fetchGroups(signal);
-      if (!isCurrent()) return;
-      setGroups(data ?? []);
-      setError(null);
-    } catch (err) {
-      if (!isCurrent()) return;
-      setError(getErrorMessage(err, 'Unable to load groups.'));
-    } finally {
-      if (isCurrent()) setLoading(false);
+function formText(form: FormData, name: string) {
+  const value = form.get(name);
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function parseJoinEntry(entry: string, origin: string) {
+  if (entry.startsWith('/') || URL.canParse(entry)) {
+    const url = new URL(entry, origin);
+    if (url.origin === origin) {
+      const token = url.pathname === '/portal/groups' ? url.searchParams.get('invite') : null;
+      if (token) return { type: 'invite' as const, token };
+      const group = groupIdSchema.safeParse(url.pathname.match(/^\/portal\/groups\/([^/]+)\/?$/)?.[1]);
+      if (group.success) return { type: 'group' as const, groupId: group.data };
     }
-  }, []);
+    throw new Error('Use an invite link or group link from this LotteryLunch site.');
+  }
+  if (groupIdSchema.safeParse(entry).success) return { type: 'group' as const, groupId: entry };
+  return { type: 'invite' as const, token: entry };
+}
 
-  useEffect(
-    () =>
-      createCancelableEffect((_isCancelled, signal) => {
-        void loadGroups(signal);
-      }),
-    [loadGroups],
-  );
-
-  const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (busy || !name.trim()) return;
-    setBusy(true);
-    try {
-      await createGroup({
-        name: name.trim(),
-        ...(description ? { description } : {}),
-        ...(location.trim() ? { location: location.trim() } : {}),
-        visibility,
-      });
-      setName('');
-      setDescription('');
-      setLocation('');
-      setVisibility('open');
-      setLoading(true);
-      await loadGroups();
-    } catch (err) {
-      setError(getErrorMessage(err, 'Unable to create group.'));
-    } finally {
-      setBusy(false);
-    }
-  };
+export function GroupsClient({ groups, inviteToken }: { groups: JoinedGroup[]; inviteToken: string }) {
+  const router = useRouter();
+  const [entry, setEntry] = useState(inviteToken);
+  const [busy, setBusy] = useState<'join' | 'create' | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   const handleJoin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy || !joinId.trim()) return;
-    setBusy(true);
+    if (busy || !entry.trim()) return;
+    const participating = new FormData(event.currentTarget).has('participating');
+    setBusy('join');
+    setJoinError(null);
     try {
-      await joinGroup(joinId.trim());
-      setJoinId('');
-      setLoading(true);
-      await loadGroups();
-    } catch (err) {
-      setError(getErrorMessage(err, 'Unable to join group.'));
-    } finally {
-      setBusy(false);
+      const target = parseJoinEntry(entry.trim(), window.location.origin);
+      let groupId: string;
+      if (target.type === 'invite') {
+        const membership = await acceptInvite(target.token, participating);
+        groupId = membership.groupId;
+      } else {
+        await joinGroup(target.groupId, participating);
+        groupId = target.groupId;
+      }
+      router.replace(`/portal/groups/${encodeURIComponent(groupId)}`);
+    } catch (error) {
+      setJoinError(getErrorMessage(error, 'Unable to join group.'));
+      setBusy(null);
     }
   };
 
-  const handleAcceptInvite = async (event: FormEvent<HTMLFormElement>) => {
+  const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy || !inviteToken.trim()) return;
-    setBusy(true);
+    if (busy) return;
+    const form = new FormData(event.currentTarget);
+    const name = formText(form, 'name');
+    if (!name) {
+      setCreateError('Enter a group name.');
+      return;
+    }
+    setBusy('create');
+    setCreateError(null);
     try {
-      await acceptInvite(inviteToken.trim());
-      setInviteToken('');
-      setLoading(true);
-      await loadGroups();
-    } catch (err) {
-      setError(getErrorMessage(err, 'Unable to accept invite.'));
-    } finally {
-      setBusy(false);
+      const group = await createGroup({
+        name,
+        description: formText(form, 'description'),
+        visibility: form.get('visibility') === 'invite_only' ? 'invite_only' : 'open',
+      });
+      router.push(`/portal/groups/${encodeURIComponent(group.id)}`);
+    } catch (error) {
+      setCreateError(getErrorMessage(error, 'Unable to create group.'));
+      setBusy(null);
     }
   };
 
   return (
-    <div className="grid gap-6">
-      {error ? <Notice role="alert">{error}</Notice> : null}
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <div id="join-group" className="scroll-mt-6 lg:col-start-2 lg:row-start-1">
+        <Card title="Join a group">
+          <form
+            className="grid gap-3"
+            onSubmit={(event) => {
+              void handleJoin(event);
+            }}
+          >
+            {joinError ? <Notice role="alert">{joinError}</Notice> : null}
+            <label htmlFor="group-join-entry" className="grid gap-1 text-sm font-medium">
+              Invite link, token or group ID
+              <Input
+                id="group-join-entry"
+                required
+                disabled={busy !== null}
+                maxLength={1024}
+                autoComplete="off"
+                spellCheck={false}
+                value={entry}
+                onChange={(event) => setEntry(event.target.value)}
+              />
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" name="participating" className="mt-1 accent-(--moss)" disabled={busy !== null} />
+              Enter me in future lunch draws for this group
+            </label>
+            <div>
+              <Button variant="accent" type="submit" disabled={busy !== null || !entry.trim()}>
+                {busy === 'join' ? 'Joining…' : 'Join group'}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      </div>
 
-      <Card title="Create a group">
-        <form
-          className="grid gap-3"
-          onSubmit={(event) => {
-            void handleCreate(event);
-          }}
-        >
-          <Input
-            aria-label="Group name"
-            disabled={busy}
-            required
-            maxLength={120}
-            placeholder="Group name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <Input
-            aria-label="Description (optional)"
-            disabled={busy}
-            maxLength={2000}
-            placeholder="Description (optional)"
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-          />
-          <Input
-            aria-label="Location (optional)"
-            disabled={busy}
-            maxLength={200}
-            placeholder="Location (optional)"
-            value={location}
-            onChange={(event) => setLocation(event.target.value)}
-          />
-          <label className="text-xs text-[rgba(20,18,21,0.7)]">
-            Visibility
-            <select
-              disabled={busy}
-              className="mt-2 w-full rounded-md border border-[rgba(20,18,21,0.2)] bg-white/80 px-4 py-2 text-sm text-(--ink) shadow-sm transition focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:ring-offset-2 focus-visible:ring-offset-(--haze) focus-visible:outline-none"
-              value={visibility}
-              onChange={(event) => setVisibility(event.target.value === 'invite_only' ? 'invite_only' : 'open')}
-            >
-              <option value="open">Open (anyone can join)</option>
-              <option value="invite_only">Private (invite only)</option>
-            </select>
-          </label>
-          <div>
-            <Button variant="accent" type="submit" disabled={busy || !name.trim()}>
-              Create group
-            </Button>
-          </div>
-        </form>
-      </Card>
-
-      <Card title="Join a group">
-        <form
-          className="grid gap-3"
-          onSubmit={(event) => {
-            void handleJoin(event);
-          }}
-        >
-          <Input
-            aria-label="Group ID"
-            disabled={busy}
-            required
-            placeholder="Group ID"
-            value={joinId}
-            onChange={(event) => setJoinId(event.target.value)}
-          />
-          <div>
-            <Button variant="ghost" type="submit" disabled={busy || !joinId.trim()}>
-              Join group
-            </Button>
-          </div>
-          <p className="text-xs text-[rgba(20,18,21,0.6)]">
-            Use the group ID from an invite or ask a group owner to share it.
-          </p>
-        </form>
-      </Card>
-
-      <Card title="Accept invite token">
-        <form
-          className="grid gap-3"
-          onSubmit={(event) => {
-            void handleAcceptInvite(event);
-          }}
-        >
-          <Input
-            aria-label="Invite token"
-            disabled={busy}
-            required
-            placeholder="Invite token"
-            value={inviteToken}
-            onChange={(event) => setInviteToken(event.target.value)}
-          />
-          <div>
-            <Button variant="ghost" type="submit" disabled={busy || !inviteToken.trim()}>
-              Accept invite
-            </Button>
-          </div>
-        </form>
-      </Card>
-
-      <Card title="Your groups">
-        {loading ? (
-          <output className="block text-sm text-[rgba(20,18,21,0.6)]">Loading groups...</output>
-        ) : hasGroups ? (
-          <ul className="grid gap-3">
-            {groups.map((group) => (
-              <li key={group.id} className="rounded-md border border-[rgba(20,18,21,0.12)] bg-white/70 px-4 py-3">
-                <Link
-                  href={`/portal/groups/${encodeURIComponent(group.id)}`}
-                  className="text-sm font-semibold text-(--ink) underline-offset-4 hover:underline"
-                >
-                  {group.name}
-                </Link>
-                <p className="text-xs text-[rgba(20,18,21,0.7)]">Location: {group.location ?? 'Not set'}</p>
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[rgba(20,18,21,0.7)]">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    as={Link<`/portal/groups/${string}`>}
+      <div className="grid content-start gap-6 lg:col-start-1 lg:row-start-1">
+        <Card title="Your groups">
+          {groups.length ? (
+            <ul className="grid gap-2">
+              {groups.map((group) => (
+                <li key={group.id}>
+                  <Link
                     href={`/portal/groups/${encodeURIComponent(group.id)}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[rgba(20,18,21,0.12)] bg-white/70 px-4 py-3 hover:border-(--moss)"
                   >
-                    Manage
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-[rgba(20,18,21,0.6)]">You are not in any groups yet.</p>
-        )}
-      </Card>
+                    <span className="text-sm font-semibold">{group.name}</span>
+                    <span className="text-xs text-(--moss)">
+                      {group.participating ? 'In the lottery' : 'Out of the lottery'}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm">You haven’t joined a group yet.</p>
+          )}
+        </Card>
+
+        <details className="rounded-lg border border-[rgba(20,18,21,0.12)] bg-white/70 p-5">
+          <summary className="cursor-pointer font-semibold">Create a group</summary>
+          <form
+            className="mt-3 grid gap-3"
+            onSubmit={(event) => {
+              void handleCreate(event);
+            }}
+          >
+            {createError ? <Notice role="alert">{createError}</Notice> : null}
+            <fieldset disabled={busy !== null} className="grid gap-3">
+              <label htmlFor="create-group-name" className="grid gap-1 text-sm">
+                Group name
+                <Input id="create-group-name" name="name" required maxLength={120} />
+              </label>
+              <label htmlFor="create-group-description" className="grid gap-1 text-sm">
+                Description (optional)
+                <Input id="create-group-description" name="description" maxLength={2000} />
+              </label>
+              <label className="grid gap-1 text-sm">
+                Visibility
+                <select name="visibility" className={`${selectBaseStyles} px-4 py-2`}>
+                  <option value="open">Open (anyone can join)</option>
+                  <option value="invite_only">Private (invite only)</option>
+                </select>
+              </label>
+              <div>
+                <Button type="submit">{busy === 'create' ? 'Creating…' : 'Create group'}</Button>
+              </div>
+            </fieldset>
+          </form>
+        </details>
+      </div>
     </div>
   );
 }

@@ -92,6 +92,29 @@ void test('service regressions use an isolated PostgreSQL database', async (t) =
       assert.equal((await memberships.joinGroup(group.id, suspended.id)).status, 'active');
     });
 
+    await t.test('a directly invited user can accept a private group invitation by group ID', async () => {
+      const privateGroup = await groups.createGroup(owner.id, { name: 'Private lunches', visibility: 'invite_only' });
+      await assert.rejects(memberships.joinGroup(privateGroup.id, outsider.id), { status: 403 });
+      const invitation = await memberships.inviteToGroup(privateGroup.id, owner.id, {
+        userId: adminUser.id,
+        role: 'admin',
+      });
+      assert.equal(invitation.status, 'pending');
+      await assert.rejects(groups.getGroupForUser(privateGroup.id, adminUser.id), { status: 403 });
+      await assert.rejects(memberships.joinGroup(privateGroup.id, outsider.id), { status: 403 });
+
+      const accepted = await memberships.joinGroup(privateGroup.id, adminUser.id, true);
+      assert.equal(accepted.id, invitation.id);
+      assert.equal(accepted.status, 'active');
+      assert.equal(accepted.role, 'admin');
+      assert.equal(accepted.participating, true);
+      assert.deepEqual(await memberships.joinGroup(privateGroup.id, adminUser.id), accepted);
+
+      await memberships.updateMembership(privateGroup.id, owner.id, accepted.id, { status: 'suspended' });
+      await assert.rejects(memberships.joinGroup(privateGroup.id, adminUser.id), { status: 403 });
+      await groups.deleteGroupForUser(privateGroup.id, owner.id);
+    });
+
     await t.test('concurrent single-use invite acceptance admits exactly one distinct user', async () => {
       const invite = await invites.createGroupInvite(group.id, owner.id, 7, 1);
       const accepted = await Promise.allSettled(invitees.map((user) => invites.acceptInvite(invite.token, user.id)));
@@ -108,7 +131,12 @@ void test('service regressions use an isolated PostgreSQL database', async (t) =
       const invite = await invites.createGroupInvite(group.id, owner.id, 7, 1);
       await assert.rejects(invites.acceptInvite(invite.token, 'user-does-not-exist'));
       assert.equal((await db.groupInvite.findUniqueOrThrow({ where: { id: invite.id } })).uses, 0);
-      assert.equal((await invites.acceptInvite(invite.token, outsider.id)).status, 'active');
+      const joined = await invites.acceptInvite(invite.token, outsider.id, true);
+      assert.equal(joined.status, 'active');
+      assert.equal(joined.participating, true);
+      assert.deepEqual(await invites.acceptInvite(invite.token, outsider.id), joined);
+      assert.equal((await db.groupInvite.findUniqueOrThrow({ where: { id: invite.id } })).uses, 1);
+      await lottery.setParticipation(group.id, outsider.id, false);
     });
 
     const startAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
@@ -183,6 +211,14 @@ void test('service regressions use an isolated PostgreSQL database', async (t) =
         assert.ok(match);
         assert.deepEqual(new Set(z.array(z.string()).parse(match.memberIds)), new Set([owner.id, adminUser.id]));
         assert.equal((await lottery.listLunchRuns(group.id, adminUser.id))[0]?.id, run.id);
+        const upcoming = await lottery.listUpcomingLunches(adminUser.id);
+        assert.deepEqual(
+          upcoming.map((lunch) => lunch.id),
+          [match.id],
+        );
+        assert.deepEqual(upcoming[0]?.partners, [owner.email]);
+        assert.deepEqual(await lottery.listUpcomingLunches(outsider.id), []);
+        assert.deepEqual(await lottery.listUpcomingLunches(adminUser.id, new Date(endAt)), []);
         const artifact = await calendar.createCalendarArtifact(match.id, adminUser.id, {
           title: 'Regression lunch',
           startsAt: startAt,
@@ -209,6 +245,7 @@ void test('service regressions use an isolated PostgreSQL database', async (t) =
         await assert.rejects(calendar.getCalendarArtifact(artifact.id, outsider.id), { status: 403 });
         await memberships.updateMembership(group.id, owner.id, adminMembership.id, { status: 'suspended' });
         await assert.rejects(calendar.getCalendarArtifact(artifact.id, adminUser.id), { status: 403 });
+        assert.deepEqual(await lottery.listUpcomingLunches(adminUser.id), []);
         await memberships.updateMembership(group.id, owner.id, adminMembership.id, { status: 'active' });
         const second = await lottery.executeLottery(group.id, owner.id, input);
         assert.equal(second.matches.length, 0, 'an existing booking prevents duplicate scheduling');

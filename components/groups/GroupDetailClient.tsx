@@ -6,9 +6,8 @@ import { Card } from '@/components/ui/Card';
 import { selectBaseStyles } from '@/components/ui/formStyles';
 import { Input } from '@/components/ui/Input';
 import { Notice } from '@/components/ui/Notice';
-import { authClient } from '@/lib/auth-client';
 import { getErrorMessage } from '@/lib/webui/api/client';
-import type { GroupDetail, GroupInvite, Membership } from '@/lib/webui/api/types';
+import type { GroupDetail, Membership } from '@/lib/webui/api/types';
 import { createCancelableEffect } from '@/lib/webui/cancelableEffect';
 import { deleteGroup, transferGroupOwnership, updateGroup } from '@/lib/webui/mutations/groups';
 import { createGroupInvite } from '@/lib/webui/mutations/invites';
@@ -18,12 +17,12 @@ import { fetchMemberships } from '@/lib/webui/queries/memberships';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
-export function GroupDetailClient({ groupId }: { groupId: string }) {
+export function GroupDetailClient({ groupId, userId }: { groupId: string; userId: string }) {
   const router = useRouter();
-  const { data: session } = authClient.useSession();
   const [group, setGroup] = useState<GroupDetail | null>(null);
   const [memberships, setMemberships] = useState<Membership[]>([]);
-  const [invite, setInvite] = useState<GroupInvite | null>(null);
+  const [inviteLink, setInviteLink] = useState('');
+  const [copyMessage, setCopyMessage] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -31,11 +30,10 @@ export function GroupDetailClient({ groupId }: { groupId: string }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [location, setLocation] = useState('');
   const [visibility, setVisibility] = useState<'open' | 'invite_only'>('open');
   const [defaultGroupSize, setDefaultGroupSize] = useState(2);
   const [timezone, setTimezone] = useState('UTC');
-  const myMembership = memberships.find((member) => member.userId === session?.user?.id);
+  const myMembership = memberships.find((member) => member.userId === userId);
   const isAdmin = myMembership?.status === 'active' && (myMembership.role === 'owner' || myMembership.role === 'admin');
   const isOwner = myMembership?.status === 'active' && group?.ownerId === myMembership.userId;
   const selectStyles = `${selectBaseStyles} px-3 py-2 text-xs`;
@@ -52,7 +50,6 @@ export function GroupDetailClient({ groupId }: { groupId: string }) {
         setGroup(groupData);
         setName(groupData.name);
         setDescription(groupData.description ?? '');
-        setLocation(groupData.location ?? '');
         setVisibility(groupData.visibility);
         setDefaultGroupSize(groupData.defaultGroupSize);
         setTimezone(groupData.timezone);
@@ -86,12 +83,24 @@ export function GroupDetailClient({ groupId }: { groupId: string }) {
         expiresInDays: 7,
         maxUses: 5,
       });
-      setInvite(created);
+      const link = new URL('/portal/groups', window.location.origin);
+      link.searchParams.set('invite', created.token);
+      setInviteLink(link.href);
+      setCopyMessage('');
       setError(null);
     } catch (err) {
       setError(getErrorMessage(err, 'Unable to create invite.'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCopyInvite = async () => {
+    try {
+      await navigator.clipboard.writeText(inviteLink);
+      setCopyMessage('Invite link copied.');
+    } catch {
+      setCopyMessage('Select and copy the link above.');
     }
   };
 
@@ -155,7 +164,7 @@ export function GroupDetailClient({ groupId }: { groupId: string }) {
     event.preventDefault();
     setBusy(true);
     try {
-      await updateGroup(groupId, { name, description, location, visibility, defaultGroupSize, timezone });
+      await updateGroup(groupId, { name, description, visibility, defaultGroupSize, timezone });
       setEditing(false);
       await loadAll();
     } catch (err) {
@@ -191,9 +200,11 @@ export function GroupDetailClient({ groupId }: { groupId: string }) {
         <div className="grid gap-2 text-sm">
           <p className="font-semibold">{group?.name ?? 'Group'}</p>
           <p className="text-[rgba(20,18,21,0.7)]">{group?.description}</p>
-          <p className="text-xs text-[rgba(20,18,21,0.6)]">
-            Location: <span className="text-[rgba(20,18,21,0.7)]">{group?.location ?? 'Not set'}</span>
-          </p>
+          {group ? (
+            <p className="text-xs text-[rgba(20,18,21,0.7)]">
+              Group ID <span className="font-mono break-all">{group.id}</span>
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             {isAdmin ? (
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(!editing)}>
@@ -252,15 +263,6 @@ export function GroupDetailClient({ groupId }: { groupId: string }) {
                     onChange={(event) => setDescription(event.target.value)}
                   />
                 </label>
-                <label htmlFor="group-edit-location">
-                  Location
-                  <Input
-                    id="group-edit-location"
-                    maxLength={200}
-                    value={location}
-                    onChange={(event) => setLocation(event.target.value)}
-                  />
-                </label>
                 <label htmlFor="group-edit-visibility">
                   Visibility
                   <select
@@ -312,27 +314,63 @@ export function GroupDetailClient({ groupId }: { groupId: string }) {
           memberships={memberships}
           myMembership={myMembership}
           isAdmin={isAdmin}
-          onMembershipChange={loadAll}
+          onParticipationChange={(participating) => {
+            setMemberships((current) =>
+              current.map((member) => (member.userId === userId ? { ...member, participating } : member)),
+            );
+          }}
         />
       ) : null}
 
       <Card title="Invite members">
         {isAdmin ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              variant="ghost"
-              onClick={() => {
-                void handleInvite();
-              }}
-              disabled={busy}
-            >
-              Create invite
-            </Button>
-            {invite ? (
-              <div className="text-xs text-[rgba(20,18,21,0.7)]">
-                Token: <span className="font-mono">{invite.token}</span>
+          <div className="grid gap-3">
+            {inviteLink ? (
+              <div className="grid gap-2">
+                <label htmlFor="group-invite-link" className="grid gap-1 text-sm">
+                  Invite link
+                  <Input
+                    id="group-invite-link"
+                    readOnly
+                    value={inviteLink}
+                    onFocus={(event) => event.currentTarget.select()}
+                  />
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      void handleCopyInvite();
+                    }}
+                  >
+                    Copy invite link
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      void handleInvite();
+                    }}
+                  >
+                    Create another link
+                  </Button>
+                </div>
+                <p className="text-xs">The link works for seven days and can be used by up to five people.</p>
+                <output className="text-sm">{copyMessage}</output>
               </div>
-            ) : null}
+            ) : (
+              <div>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    void handleInvite();
+                  }}
+                  disabled={busy}
+                >
+                  Create invite link
+                </Button>
+              </div>
+            )}
           </div>
         ) : (
           <p className="text-sm text-[rgba(20,18,21,0.6)]">Only admins can invite new members.</p>

@@ -13,6 +13,51 @@ function memberIds(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
 }
 
+export async function listUpcomingLunches(userId: string, now = new Date()) {
+  const matches = await prisma.match.findMany({
+    where: {
+      status: 'confirmed',
+      state: { not: 'cancelled' },
+      scheduledFor: { not: null },
+      memberIds: { array_contains: [userId] },
+      group: { memberships: { some: { userId, status: MembershipStatus.active } } },
+      AND: [
+        { OR: [{ scheduledUntil: { gt: now } }, { scheduledUntil: null, scheduledFor: { gte: now } }] },
+        { NOT: { event: { is: { status: 'cancelled' } } } },
+      ],
+    },
+    select: {
+      id: true,
+      scheduledFor: true,
+      scheduledUntil: true,
+      memberIds: true,
+      group: { select: { id: true, name: true, timezone: true } },
+    },
+    orderBy: [{ scheduledFor: 'asc' }, { id: 'asc' }],
+  });
+  if (!matches.length) return [];
+
+  const otherIds = new Set(matches.flatMap((match) => memberIds(match.memberIds)));
+  otherIds.delete(userId);
+  const memberships = await prisma.membership.findMany({
+    where: {
+      groupId: { in: [...new Set(matches.map((match) => match.group.id))] },
+      userId: { in: [...otherIds] },
+    },
+    select: { groupId: true, userId: true, user: { select: { name: true, email: true } } },
+  });
+  const names = new Map(
+    memberships.map(({ groupId, userId: memberId, user }) => [`${groupId}:${memberId}`, user.name || user.email]),
+  );
+  return matches.flatMap(({ id, group, scheduledFor, scheduledUntil, memberIds: ids }) => {
+    if (!scheduledFor) return [];
+    const partners = memberIds(ids)
+      .filter((memberId) => memberId !== userId)
+      .map((memberId) => names.get(`${group.id}:${memberId}`) ?? 'Former member');
+    return [{ id, group, scheduledFor, scheduledUntil, partners }];
+  });
+}
+
 export async function getParticipation(groupId: string, userId: string) {
   await requireGroupMembership(groupId, userId);
   return prisma.membership.findUniqueOrThrow({
@@ -181,7 +226,7 @@ export async function executeLottery(groupId: string, userId: string, input: Exe
               algorithmVersion: drawn.algorithmVersion,
               state: 'scheduled',
               status: 'confirmed',
-              event: { create: { venue: group.location, status: 'confirmed' } },
+              event: { create: { status: 'confirmed' } },
             })),
           },
         },

@@ -2,7 +2,7 @@
 
 LotteryLunch helps colleagues organize lunch groups, opt into lunch draws, and find shared availability. Organizers execute a draw from the group page; the app persists pairings and offers private ICS exports or manual Google Calendar actions. It has a Next.js App Router portal and a versioned JSON API, backed by PostgreSQL, Prisma, and Google sign-in through Better Auth.
 
-To organize a lunch: create/join a group, save lunch availability in Settings, choose Join lottery on the group page, then have an owner/admin run a draw for a future window. Results appear on that page. Weekly templates follow the profile timezone; existing app bookings are respected across groups. There is no background scheduler or automatic invitation/reminder delivery. Outlook, Apple, ICS subscription feeds, and outgoing webhooks are unavailable.
+To organize a lunch, create or join a group, enter its lottery, and save lunch availability in Settings. Owners and admins can share an invite link from the group page. Invitees can enter the lottery while joining or later from the group page. An owner or admin runs a draw for a future window. Confirmed lunches appear on the signed-in home page, and the group page shows all recent draw results. Weekly templates follow the profile timezone, and draws respect existing app bookings across groups. There is no background scheduler or automatic invitation/reminder delivery. Outlook, Apple, ICS subscription feeds, and outgoing webhooks are unavailable.
 
 Notice preferences affect every draw: Advance notice only requires 24 hours, Same-day OK requires one hour (also the default), and Last-minute OK allows any future time. Weekly availability may span at most seven days. Draws prioritize members with fewer usable times and compare bounded alternatives; unusually complex requests are rejected with advice to shorten the window or simplify availability. Calendar actions are reusable per lunch and account, and ICS exports have stable lunch identities. Saved draws cannot currently be canceled or rescheduled; organizers should check the dates before running a draw.
 
@@ -44,11 +44,13 @@ npm run lint:fix
 
 The browser check uses fake users and signed sessions in a disposable database, a random localhost origin, and a temporary Chrome profile. It covers group management, participation, availability, profile clearing, preferences, drawing lunches, and private calendar downloads. It also checks a browser time zone different from the profile time zone. Set `CHROME_BIN` if Chrome is not on the usual paths, and build with `NEXT_PUBLIC_BETTER_AUTH_URL` unset so the test can verify same-origin authentication. Real Google consent remains a deployment check.
 
+CI runs the disposable database and Chrome suites on Node.js 24.
+
 The layout and tooling follow the sibling `kotisivut` project. Next.js 16 uses Turbopack by default, root `proxy.ts`, React Compiler, typed routes, and typed environment variables. TypeScript 7 checks optional properties, indexed access, and unused code strictly. Oxlint checks TypeScript, Next.js, accessibility, and React Compiler rules; Tailwind lint checks canonical classes. The React Hooks rule package is loaded as an Oxlint plugin. Prettier sorts imports, package fields, and Tailwind classes.
 
 Prisma 7 generates its TypeScript client into `generated/prisma/` during installation. The entire `generated/` directory is ignored by Git, lint, and formatting. API queries and mutations validate responses with Zod before returning their inferred DTO types. Authentication and database services remain request-scoped; component caching is not enabled.
 
-The package overrides update `deepmerge-ts` and `mysql2` pinned by Prisma's CLI and `postcss` pinned by the Tailwind language service. Revisit those overrides when the upstream packages include the updated versions themselves.
+The package overrides update `deepmerge-ts`, `effect`, and `mysql2` pinned by Prisma's CLI and `postcss` pinned by the Tailwind language service. Revisit those overrides when the upstream packages include the updated versions themselves.
 
 ## Database upgrades
 

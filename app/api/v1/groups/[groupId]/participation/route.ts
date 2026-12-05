@@ -1,5 +1,5 @@
 import { requireUser } from '@/lib/server/auth/session';
-import { handleRoute } from '@/lib/server/http/responses';
+import { handleRoute, readJsonBody } from '@/lib/server/http/responses';
 import { groupIdParamsSchema } from '@/lib/server/schemas/groups';
 import { participationSchema } from '@/lib/server/schemas/lottery';
 import { getParticipation, setParticipation } from '@/lib/server/services/lottery';
@@ -18,7 +18,7 @@ export async function PATCH(request: Request, { params }: Params) {
   return handleRoute(async () => {
     const { userId } = await requireUser();
     const { groupId } = groupIdParamsSchema.parse(await params);
-    const { participating } = participationSchema.parse(await request.json());
+    const { participating } = participationSchema.parse(await readJsonBody(request));
     return setParticipation(groupId, userId, participating);
   });
 }

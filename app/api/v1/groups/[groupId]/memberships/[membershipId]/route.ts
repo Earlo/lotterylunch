@@ -1,5 +1,5 @@
 import { requireUser } from '@/lib/server/auth/session';
-import { handleRoute } from '@/lib/server/http/responses';
+import { handleRoute, readJsonBody } from '@/lib/server/http/responses';
 import { membershipIdParamsSchema, updateMembershipSchema } from '@/lib/server/schemas/memberships';
 import { removeMembership, updateMembership } from '@/lib/server/services/memberships';
 
@@ -15,7 +15,7 @@ export async function PATCH(req: Request, { params }: Params) {
     const { userId } = await requireUser();
     const resolved = await params;
     const { groupId, membershipId } = membershipIdParamsSchema.parse(resolved);
-    const body: unknown = await req.json();
+    const body: unknown = await readJsonBody(req);
     const input = updateMembershipSchema.parse(body);
 
     return updateMembership(groupId, userId, membershipId, input);

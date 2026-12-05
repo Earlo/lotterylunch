@@ -77,7 +77,7 @@ fi
 # Fetch from inside the image so this script needs Docker and Bash only.
 "${task_compose[@]}" exec --no-TTY app node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
-for (const [pathname, expected] of [['/', 200], ['/api/v1/health', 200], ['/api/v1/ready', 200]]) {
+for (const [pathname, expected] of [['/', 200], ['/api/v1/health', 200], ['/api/v1/ready', 200], ['/missing-page', 404]]) {
   const response = await fetch(`http://127.0.0.1:3000${pathname}`);
   assert.equal(response.status, expected, pathname);
   if (pathname === '/') {
@@ -87,7 +87,7 @@ for (const [pathname, expected] of [['/', 200], ['/api/v1/health', 200], ['/api/
     assert.ok(asset, 'The production page references a JavaScript asset');
     const assetResponse = await fetch(new URL(asset[1], 'http://127.0.0.1:3000'));
     assert.equal(assetResponse.status, 200, 'Standalone server serves static assets');
-  } else {
+  } else if (expected === 200) {
     const body = await response.json();
     assert.equal(body.status, pathname.endsWith('/ready') ? 'ready' : 'ok');
   }

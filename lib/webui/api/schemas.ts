@@ -3,7 +3,6 @@ import { z } from 'zod';
 export const groupSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
-  location: z.string().nullish(),
   visibility: z.enum(['open', 'invite_only']),
   createdAt: z.string(),
 });

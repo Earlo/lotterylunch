@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { env } from '@/lib/env';
 import { requireUser } from '@/lib/server/auth/session';
 import { unauthorized } from '@/lib/server/http/errors';
-import { handleRoute } from '@/lib/server/http/responses';
+import { handleRoute, readJsonBody } from '@/lib/server/http/responses';
 import { startGoogleCalendarConnectionSchema } from '@/lib/server/schemas/calendar';
 import {
   GOOGLE_CALENDAR_COOKIE,
@@ -16,13 +16,7 @@ export async function POST(req: Request) {
   return handleRoute(async () => {
     const { userId, session } = await requireUser();
     if (!session?.user) throw unauthorized('Sign in with your browser to connect Google Calendar');
-    let body: unknown = {};
-    try {
-      body = await req.json();
-    } catch {
-      body = {};
-    }
-    const input = startGoogleCalendarConnectionSchema.parse(body);
+    const input = startGoogleCalendarConnectionSchema.parse(await readJsonBody(req, {}));
     const browserNonce = crypto.randomBytes(32).toString('hex');
     const result = await startGoogleCalendarConnection(userId, browserNonce, input.returnTo);
     const cookieStore = await cookies();

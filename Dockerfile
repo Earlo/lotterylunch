@@ -5,7 +5,7 @@ COPY package.json package-lock.json prisma.config.ts ./
 COPY prisma ./prisma
 # npm can silently skip a failed optional native-package download. Verify the
 # build's required Tailwind binding before caching this dependency layer.
-RUN npm ci --include=optional && node -e "require('@tailwindcss/oxide'); require('@tailwindcss/postcss')"
+RUN npm ci --include=optional --no-audit && node -e "require('@tailwindcss/oxide'); require('@tailwindcss/postcss')"
 COPY . .
 # These placeholders are only used while Next.js collects route metadata.
 # Runtime credentials come from the deployment environment.

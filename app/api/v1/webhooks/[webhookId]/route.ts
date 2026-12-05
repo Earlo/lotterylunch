@@ -1,5 +1,5 @@
 import { requireUser } from '@/lib/server/auth/session';
-import { handleRoute } from '@/lib/server/http/responses';
+import { handleRoute, readJsonBody } from '@/lib/server/http/responses';
 import { updateWebhookSchema, webhookIdParamsSchema } from '@/lib/server/schemas/webhooks';
 import { deleteWebhook, updateWebhook } from '@/lib/server/services/webhooks';
 
@@ -12,7 +12,7 @@ export async function PATCH(req: Request, { params }: Params) {
     const { userId } = await requireUser();
     const resolved = await params;
     const { webhookId } = webhookIdParamsSchema.parse(resolved);
-    const body: unknown = await req.json();
+    const body: unknown = await readJsonBody(req);
     const input = updateWebhookSchema.parse(body);
     return updateWebhook(userId, webhookId, input);
   });

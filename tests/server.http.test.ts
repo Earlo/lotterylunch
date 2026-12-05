@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { badRequest } from '@/lib/server/http/errors';
 import { localRedirectPath } from '@/lib/server/http/redirects';
-import { handleRoute } from '@/lib/server/http/responses';
+import { handleRoute, readJsonBody } from '@/lib/server/http/responses';
 import { z } from 'zod';
+
+function jsonRequest(body: string) {
+  return new Request('http://localhost/api', { method: 'POST', body });
+}
 
 void test('route helpers preserve calendar downloads and response headers', async () => {
   const download = new Response('BEGIN:VCALENDAR\r\nEND:VCALENDAR', {
@@ -67,6 +71,19 @@ void test('Zod 4 validation failures retain issue details and a 400 response', a
   assert.ok(issue);
   assert.equal(issue.code, 'invalid_type');
   assert.deepEqual(issue.path, ['name']);
+});
+
+void test('JSON bodies return a 400 when malformed and only default for an empty optional body', async () => {
+  assert.deepEqual(await readJsonBody(jsonRequest('{"value":7}')), { value: 7 });
+  assert.deepEqual(await readJsonBody(jsonRequest(''), {}), {});
+  assert.equal(await readJsonBody(jsonRequest('null'), {}), null);
+
+  const malformed = await handleRoute(() => readJsonBody(jsonRequest('{'), {}));
+  assert.equal(malformed.status, 400);
+  assert.deepEqual(await malformed.json(), {
+    error: { code: 'bad_request', message: 'Request body must be valid JSON' },
+  });
+  assert.equal((await handleRoute(() => readJsonBody(jsonRequest('')))).status, 400);
 });
 
 void test('OAuth return paths stay on the application origin after URL normalization', () => {

@@ -9,6 +9,8 @@ Success responses contain JSON, except ICS downloads. Errors use this envelope:
 { "error": { "code": "bad_request", "message": "Validation failed", "details": {} } }
 ```
 
+Requests with malformed JSON return HTTP 400 with `bad_request`.
+
 ## Health
 
 | Method | Path      | Behavior                                                                     |
@@ -60,7 +62,7 @@ Invalid or overlong historical weekly templates are ignored by draws.
 | PATCH  | `/groups/:groupId`                           | Owner/admin; edit group.                                                                                             |
 | DELETE | `/groups/:groupId`                           | Owner; delete dependent memberships, invites, grouped availability, runs, matches, events/artifacts transactionally. |
 | GET    | `/groups/:groupId/memberships`               | Active member; list memberships and participation.                                                                   |
-| POST   | `/groups/:groupId/memberships`               | `{}` joins an open group; `{ "userId": "..." }` invites as owner/admin.                                              |
+| POST   | `/groups/:groupId/memberships`               | `{}` joins an open group or accepts a direct invitation; `{ "userId": "..." }` invites as owner/admin.               |
 | PATCH  | `/groups/:groupId/memberships/:membershipId` | Owner/admin; edit non-owner role/status, including reinstatement.                                                    |
 | DELETE | `/groups/:groupId/memberships/:membershipId` | Leave own membership or remove another member as owner/admin.                                                        |
 | POST   | `/groups/:groupId/ownership`                 | Current owner; transfer to an active member with `{ "userId": "..." }`.                                              |
@@ -74,6 +76,16 @@ canonical owner, or overwrite approved membership through an invitation.
 Ownership transfer updates the group and roles together; the previous owner
 becomes admin. Suspended users cannot join, accept invites, or delete their
 suspension. An active owner/admin must reinstate them first.
+
+For a direct invitation, the default status is `pending`. The invited user can
+accept by posting `{}` to the same membership endpoint while authenticated,
+including for an invite-only group. An invite token is a separate way to join.
+
+When joining by group ID or accepting an invite token, send
+`{ "participating": true }` to enter future lunch draws in the same request.
+Omitting the flag leaves existing participation in place. Use the participation
+endpoint to pause it. Administrators inviting a user by ID do not choose that
+user’s participation.
 
 Deletion also removes the group's retained legacy lotteries, runs, participations,
 and their match descendants when those older tables exist. The legacy tables,

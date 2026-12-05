@@ -17,6 +17,17 @@ export function jsonCreated(data: unknown, init?: ResponseInit) {
   return Response.json(data, { status: 201, ...init });
 }
 
+export async function readJsonBody(request: Request, emptyBody?: object): Promise<unknown> {
+  const body = await request.text();
+  if (body === '' && emptyBody !== undefined) return emptyBody;
+  try {
+    return JSON.parse(body);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw badRequest('Request body must be valid JSON');
+    throw error;
+  }
+}
+
 export function jsonError(err: unknown): Response {
   const normalized = normalizeError(err);
   const body: ErrorEnvelope = {

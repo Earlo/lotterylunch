@@ -24,9 +24,11 @@ export default async function SettingsPage() {
         <Card title="Calendar connections">
           <CalendarSettings />
         </Card>
-        <Card title="Preferred times">
-          <AvailabilitySettings />
-        </Card>
+        <div id="availability-settings" className="scroll-mt-6">
+          <Card title="Preferred times">
+            <AvailabilitySettings />
+          </Card>
+        </div>
       </div>
     </AppShell>
   );

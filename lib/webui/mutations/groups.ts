@@ -5,7 +5,6 @@ import type { GroupDetail } from '@/lib/webui/api/types';
 export type CreateGroupInput = {
   name: string;
   description?: string;
-  location?: string;
   visibility?: 'open' | 'invite_only';
   defaultGroupSize?: number;
   timezone?: string;
@@ -20,10 +19,10 @@ export async function createGroup(input: CreateGroupInput): Promise<GroupDetail>
   );
 }
 
-export async function joinGroup(groupId: string): Promise<void> {
+export async function joinGroup(groupId: string, participating = false): Promise<void> {
   await apiFetch(`/api/v1/groups/${encodeURIComponent(groupId)}/memberships`, {
     method: 'POST',
-    body: JSON.stringify({}),
+    body: JSON.stringify({ participating }),
   });
 }
 

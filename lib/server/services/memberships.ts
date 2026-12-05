@@ -1,4 +1,4 @@
-import { GroupRole, MembershipStatus, Role, Visibility } from '@/generated/prisma/client';
+import { GroupRole, MembershipStatus, Role, Visibility, type Membership, type Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireGroupMembership, requireGroupRole } from '@/lib/server/auth/authorization';
 import { lockGroupForUpdate } from '@/lib/server/db/group-lock';
@@ -30,32 +30,54 @@ export async function listMemberships(groupId: string, userId: string) {
   });
 }
 
-export async function joinGroup(groupId: string, userId: string) {
+export function activateJoiningMember(
+  tx: Prisma.TransactionClient,
+  groupId: string,
+  userId: string,
+  membership: Membership | null,
+  participating: boolean,
+) {
+  if (!membership) {
+    return tx.membership.create({
+      data: {
+        userId,
+        groupId,
+        role: Role.member,
+        groupRole: GroupRole.member,
+        status: MembershipStatus.active,
+        participating,
+      },
+    });
+  }
+  if (membership.status === MembershipStatus.active) {
+    return participating && !membership.participating
+      ? tx.membership.update({ where: { id: membership.id }, data: { participating: true } })
+      : membership;
+  }
+  return tx.membership.update({
+    where: { id: membership.id },
+    data: {
+      status: MembershipStatus.active,
+      ...(participating && { participating: true }),
+      ...(membership.role === Role.owner && { role: Role.member, groupRole: GroupRole.member }),
+    },
+  });
+}
+
+export async function joinGroup(groupId: string, userId: string, participating = false) {
   return prisma.$transaction(async (tx) => {
     const group = await lockGroupForUpdate(tx, groupId);
-    if (group.visibility === Visibility.invite_only) {
-      throw forbidden('This group requires an invite');
-    }
-
     const membership = await tx.membership.findUnique({ where: { userId_groupId: { userId, groupId } } });
     if (membership?.status === MembershipStatus.suspended) {
       throw forbidden('A group administrator must reinstate this membership');
     }
-    if (membership?.status === MembershipStatus.active) return membership;
-    if (group.ownerId === userId) throw forbidden('Owner membership cannot be changed by joining');
-
-    if (membership) {
-      return tx.membership.update({
-        where: { id: membership.id },
-        data: {
-          status: MembershipStatus.active,
-          ...(membership.role === Role.owner && { role: Role.member, groupRole: GroupRole.member }),
-        },
-      });
+    if (group.visibility === Visibility.invite_only && !membership) {
+      throw forbidden('This group requires an invite');
     }
-    return tx.membership.create({
-      data: { userId, groupId, role: Role.member, groupRole: GroupRole.member, status: MembershipStatus.active },
-    });
+    if (group.ownerId === userId && membership?.status !== MembershipStatus.active) {
+      throw forbidden('Owner membership cannot be changed by joining');
+    }
+    return activateJoiningMember(tx, groupId, userId, membership, participating);
   });
 }
 

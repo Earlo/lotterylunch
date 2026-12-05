@@ -294,6 +294,11 @@ await test(
       }
       assert.equal((await request(null, '/api/v1/groups')).status, 401);
       assert.equal((await request(0, '/api/auth/get-session')).status, 200);
+      const malformed = await request(0, '/api/v1/groups', { method: 'POST', body: '{' });
+      assert.equal(malformed.status, 400);
+      assert.deepEqual(await malformed.json(), {
+        error: { code: 'bad_request', message: 'Request body must be valid JSON' },
+      });
 
       const debugPort = await freePort();
       const browserProcess = startChild(executable, [
@@ -333,16 +338,21 @@ await test(
           z.boolean().parse(value),
         );
       }
-      async function navigate(index: number, route: string, expected: string) {
-        const cookie = cookies[index];
-        assert.ok(cookie);
-        await browser.send('Network.setCookie', {
-          name: 'better-auth.session_token',
-          value: cookie,
-          url: origin,
-          httpOnly: true,
-          sameSite: 'Lax',
-        });
+      async function navigate(index: number | null, route: string, expected: string, finalRoute = route) {
+        const cookieName = 'better-auth.session_token';
+        if (index === null) {
+          await browser.send('Network.deleteCookies', { name: cookieName, url: origin });
+        } else {
+          const cookie = cookies[index];
+          assert.ok(cookie);
+          await browser.send('Network.setCookie', {
+            name: cookieName,
+            value: cookie,
+            url: origin,
+            httpOnly: true,
+            sameSite: 'Lax',
+          });
+        }
         await browser.send('Page.navigate', { url: `${origin}${route}` });
         await eventually(
           async () =>
@@ -350,7 +360,7 @@ await test(
               .boolean()
               .parse(
                 await evaluate(
-                  `location.href === ${JSON.stringify(`${origin}${route}`)} && document.readyState === 'complete' && document.body.innerText.includes(${JSON.stringify(expected)})`,
+                  `location.href === ${JSON.stringify(`${origin}${finalRoute}`)} && document.readyState === 'complete' && document.body.innerText.includes(${JSON.stringify(expected)})`,
                 ),
               ),
           `page ${route}`,
@@ -377,23 +387,54 @@ await test(
       }
 
       await navigate(0, '/portal/groups', 'Create a group');
-      await set('input[aria-label="Group name"]', 'Browser lunches');
+      await evaluate("document.querySelector('summary').click()");
+      assert.equal(await evaluate("document.querySelector('[name=location]') === null"), true);
+      await set('input[name="name"]', 'Browser lunches');
+      await set('select[name="visibility"]', 'invite_only');
       await click('Create group');
       const group = await eventually(
         async () => (await groups(0)).find((row) => row.name === 'Browser lunches'),
         'create group',
       );
       context.diagnostic('Authenticated browser group creation works on a randomly assigned origin.');
-      await navigate(1, '/portal/groups', 'Join a group');
-      await set('input[aria-label="Group ID"]', group.id);
+      const oldLocation = 'Legacy lunch location';
+      await database.group.update({ where: { id: group.id }, data: { location: oldLocation } });
+      await navigate(0, `/portal/groups/${group.id}`, group.id);
+      assert.equal(await bodyContains(oldLocation), false);
+      await click('Create invite link');
+      const inviteLink = await eventually(
+        async () =>
+          z
+            .string()
+            .optional()
+            .parse(await evaluate("document.querySelector('input[readonly]')?.value")),
+        'shareable invite link',
+      );
+      const invite = new URL(inviteLink);
+      assert.equal(invite.origin, origin);
+      const inviteRoute = `${invite.pathname}${invite.search}`;
+      const signInRoute = `/?next=${encodeURIComponent(inviteRoute)}`;
+      await navigate(null, inviteRoute, 'Sign in with Google', signInRoute);
+      await navigate(1, signInRoute, 'Join a group', inviteRoute);
+      assert.equal(
+        await evaluate("document.querySelector('#group-join-entry').value"),
+        invite.searchParams.get('invite'),
+      );
+      await evaluate("document.querySelector('input[name=participating]').click()");
       await click('Join group');
-      await eventually(async () => (await groups(1)).length === 1, 'member join');
+      await eventually(
+        async () => (await bodyContains('Pause participation')) && (await groups(1)).length === 1,
+        'invite acceptance opens the group with lottery participation enabled',
+      );
+      assert.equal(await evaluate('location.pathname'), `/portal/groups/${group.id}`);
 
       // oxlint-disable no-await-in-loop -- Each user's browser interactions form a sequential UI journey.
       for (const index of [1, 0]) {
-        await navigate(index, `/portal/groups/${group.id}`, 'Join lottery');
-        await click('Join lottery');
-        await eventually(() => bodyContains('Pause participation'), 'participation');
+        if (index === 0) {
+          await navigate(index, `/portal/groups/${group.id}`, 'Join lunch lottery');
+          await click('Join lunch lottery');
+          await eventually(() => bodyContains('Pause participation'), 'participation');
+        }
         await navigate(index, '/portal/settings', 'Add slot');
         await eventually(
           async () => z.boolean().parse(await evaluate(`!document.querySelector('#availability-start').disabled`)),
@@ -461,6 +502,15 @@ await test(
       const match = run.matches[0];
       assert.ok(match);
       assert.deepEqual(new Set(match.memberIds), new Set(users.slice(0, 2).map((user) => user.id)));
+      const event = await database.lunchEvent.findUniqueOrThrow({ where: { matchId: match.id } });
+      assert.equal(event.venue, null);
+      await navigate(0, '/', 'With Member', '/portal');
+      assert.equal(await bodyContains('Upcoming lunches'), true);
+      assert.equal(await bodyContains('Browser lunches'), true);
+      assert.equal(await bodyContains(oldLocation), false);
+      await navigate(2, '/', 'No confirmed lunches yet', '/portal');
+      assert.equal(await bodyContains('Browser lunches'), false);
+      await navigate(0, `/portal/groups/${group.id}`, 'Create calendar file');
       await click('Create calendar file');
       const artifactPath = await eventually(
         async () =>
@@ -476,6 +526,7 @@ await test(
       assert.equal(calendar.status, 200);
       const calendarText = await calendar.text();
       assert.match(calendarText, /BEGIN:VCALENDAR/);
+      assert.doesNotMatch(calendarText, /^LOCATION:/m);
       assert.ok(calendarText.includes(`UID:${match.id}@lotterylunch`), 'ICS imports share the stable lunch identity');
       await navigate(0, `/portal/groups/${group.id}`, 'Download calendar file');
       assert.equal(
@@ -491,6 +542,7 @@ await test(
       );
 
       await click('Edit group');
+      assert.equal(await evaluate("document.querySelector('#group-edit-location') === null"), true);
       await set('#group-edit-name', 'Browser lunches edited');
       await click('Save group');
       await eventually(

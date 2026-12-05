@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GroupsClient } from '../components/groups/GroupsClient.tsx';
 import { AvailabilitySettings } from '../components/settings/AvailabilitySettings.tsx';
@@ -10,6 +11,16 @@ import { Input } from '../components/ui/Input.tsx';
 import { Notice } from '../components/ui/Notice.tsx';
 
 function noop() {}
+
+const appRouter = {
+  back: noop,
+  forward: noop,
+  refresh: noop,
+  push: noop,
+  replace: noop,
+  prefetch: noop,
+  bfcacheId: '',
+};
 
 await test('availability remains read-only until existing preferred times have loaded', () => {
   const html = renderToStaticMarkup(<AvailabilitySettings />);
@@ -27,13 +38,21 @@ await test('preferences cannot save default values while the profile is loading'
   assert.doesNotMatch(html, /Current preference/);
 });
 
-await test('group creation, joining, and invite acceptance have native forms and accessible inputs', () => {
-  const html = renderToStaticMarkup(<GroupsClient />);
-  assert.equal((html.match(/<form\b/g) ?? []).length, 3);
-  assert.equal((html.match(/type="submit"/g) ?? []).length, 3);
-  for (const label of ['Group name', 'Description (optional)', 'Location (optional)', 'Group ID', 'Invite token']) {
-    assert.ok(html.includes(`aria-label="${label}"`), `${label} needs an accessible name`);
-  }
+await test('group creation and joining have native forms with labeled fields and optional lottery participation', () => {
+  const html = renderToStaticMarkup(
+    <AppRouterContext.Provider value={appRouter}>
+      <GroupsClient groups={[]} inviteToken="prefilled-invite-token" />
+    </AppRouterContext.Provider>,
+  );
+  assert.equal((html.match(/<form\b/g) ?? []).length, 2);
+  assert.equal((html.match(/type="submit"/g) ?? []).length, 2);
+  assert.match(html, /<label[^>]*for="group-join-entry"[^>]*>Invite link, token or group ID/);
+  assert.match(html, /<input[^>]*id="group-join-entry"[^>]*value="prefilled-invite-token"/);
+  const checkbox = html.match(/<label[^>]*>(<input[^>]*name="participating"[^>]*>)/)?.[1];
+  assert.ok(checkbox);
+  assert.match(checkbox, /type="checkbox"/);
+  assert.doesNotMatch(checkbox, /\bchecked=/);
+  assert.match(html, /<label[^>]*for="create-group-name"[^>]*>Group name/);
 });
 
 await test('schedule slots can be created through labeled native controls without drawing', () => {

@@ -1,9 +1,25 @@
 import AuthButton from '@/components/auth/AuthButton';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { env } from '@/lib/env';
+import { getPortalSession } from '@/lib/webui/auth';
+import { resolvePortalCallback } from '@/lib/webui/authRedirect';
+import type { Route } from 'next';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 
-export default function HomePage() {
+export default async function HomePage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
+  const session = await getPortalSession();
+  if (session?.user?.id) {
+    const { next } = await searchParams;
+    const callback = resolvePortalCallback(
+      typeof next === 'string' ? next : null,
+      new URL(env('BETTER_AUTH_URL')).origin,
+    );
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The callback is validated as a local portal path.
+    redirect(callback as Route);
+  }
+
   return (
     <main className="relative overflow-hidden">
       <div className="pointer-events-none absolute top-24 -left-20 h-72 w-72 rounded-full bg-[radial-gradient(circle_at_center,rgba(255,107,53,0.35),transparent_60%)] blur-2xl" />

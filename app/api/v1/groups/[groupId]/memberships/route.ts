@@ -1,5 +1,5 @@
 import { requireUser } from '@/lib/server/auth/session';
-import { handleRoute } from '@/lib/server/http/responses';
+import { handleRoute, readJsonBody } from '@/lib/server/http/responses';
 import { createMembershipSchema, groupIdParamsSchema } from '@/lib/server/schemas/memberships';
 import { inviteToGroup, joinGroup, listMemberships } from '@/lib/server/services/memberships';
 
@@ -24,7 +24,7 @@ export async function POST(req: Request, { params }: Params) {
     const { userId } = await requireUser();
     const resolvedParams = await params;
     const { groupId } = groupIdParamsSchema.parse(resolvedParams);
-    const body: unknown = await req.json();
+    const body: unknown = await readJsonBody(req);
     const input = createMembershipSchema.parse(body);
 
     // If a userId is provided, treat it as an invite; otherwise this is a join.
@@ -32,6 +32,6 @@ export async function POST(req: Request, { params }: Params) {
       return inviteToGroup(groupId, userId, input);
     }
 
-    return joinGroup(groupId, userId);
+    return joinGroup(groupId, userId, input.participating);
   });
 }

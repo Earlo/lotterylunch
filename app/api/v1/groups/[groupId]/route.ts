@@ -1,5 +1,5 @@
 import { requireUser } from '@/lib/server/auth/session';
-import { handleRoute } from '@/lib/server/http/responses';
+import { handleRoute, readJsonBody } from '@/lib/server/http/responses';
 import { groupIdParamsSchema, updateGroupSchema } from '@/lib/server/schemas/groups';
 import { deleteGroupForUser, getGroupForUser, updateGroupForUser } from '@/lib/server/services/groups';
 
@@ -24,7 +24,7 @@ export async function PATCH(req: Request, { params }: Params) {
     const { userId } = await requireUser();
     const resolved = await params;
     const { groupId } = groupIdParamsSchema.parse(resolved);
-    const body: unknown = await req.json();
+    const body: unknown = await readJsonBody(req);
     const input = updateGroupSchema.parse(body);
 
     return updateGroupForUser(groupId, userId, input);

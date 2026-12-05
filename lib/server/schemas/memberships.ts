@@ -15,6 +15,7 @@ export const createMembershipSchema = z.object({
   role: z.enum(['admin', 'member']).optional(),
   status: z.enum(['pending', 'active', 'suspended']).optional(),
   note: nonEmptyString.max(500).optional(),
+  participating: z.boolean().optional(),
 });
 
 export type CreateMembershipInput = z.infer<typeof createMembershipSchema>;

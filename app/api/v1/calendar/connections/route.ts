@@ -1,5 +1,5 @@
 import { requireUser } from '@/lib/server/auth/session';
-import { handleRoute } from '@/lib/server/http/responses';
+import { handleRoute, readJsonBody } from '@/lib/server/http/responses';
 import { createCalendarConnectionSchema } from '@/lib/server/schemas/calendar';
 import { createCalendarConnection, listCalendarConnections } from '@/lib/server/services/calendar';
 
@@ -13,7 +13,7 @@ export async function GET() {
 export async function POST(req: Request) {
   return handleRoute(async () => {
     const { userId } = await requireUser();
-    const body: unknown = await req.json();
+    const body: unknown = await readJsonBody(req);
     const input = createCalendarConnectionSchema.parse(body);
     return createCalendarConnection(userId, input.provider);
   });

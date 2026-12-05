@@ -40,6 +40,8 @@ jobs:
       - run: npm run build
       - run: npm run test:migrations
         if: matrix.node == 24
+      - run: npm run test:browser
+        if: matrix.node == 24
 
   production:
     runs-on: ubuntu-latest

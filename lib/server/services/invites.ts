@@ -1,9 +1,10 @@
 import crypto from 'crypto';
-import { GroupRole, MembershipStatus, Role } from '@/generated/prisma/client';
+import { MembershipStatus, Role } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireGroupRole } from '@/lib/server/auth/authorization';
 import { lockGroupForUpdate } from '@/lib/server/db/group-lock';
 import { forbidden, notFound } from '@/lib/server/http/errors';
+import { activateJoiningMember } from '@/lib/server/services/memberships';
 
 function generateToken() {
   return crypto.randomUUID().replace(/-/g, '');
@@ -21,7 +22,7 @@ export async function createGroupInvite(groupId: string, actorId: string, expire
   });
 }
 
-export async function acceptInvite(token: string, userId: string) {
+export async function acceptInvite(token: string, userId: string, participating = false) {
   return prisma.$transaction(async (tx) => {
     const invite = await tx.groupInvite.findUnique({ where: { token } });
     if (!invite) throw notFound('Invite not found');
@@ -35,7 +36,9 @@ export async function acceptInvite(token: string, userId: string) {
     if (membership?.status === MembershipStatus.suspended) {
       throw forbidden('A group administrator must reinstate this membership');
     }
-    if (membership?.status === MembershipStatus.active) return membership;
+    if (membership?.status === MembershipStatus.active) {
+      return activateJoiningMember(tx, invite.groupId, userId, membership, participating);
+    }
     if (group.ownerId === userId) throw forbidden('Owner membership cannot be changed by accepting an invite');
 
     // PostgreSQL checks the latest row after any concurrent update. A failed
@@ -46,23 +49,6 @@ export async function acceptInvite(token: string, userId: string) {
     });
     if (claim.count !== 1) throw forbidden('Invite has expired or has been used');
 
-    if (membership) {
-      return tx.membership.update({
-        where: { id: membership.id },
-        data: {
-          status: MembershipStatus.active,
-          ...(membership.role === Role.owner && { role: Role.member, groupRole: GroupRole.member }),
-        },
-      });
-    }
-    return tx.membership.create({
-      data: {
-        userId,
-        groupId: invite.groupId,
-        role: Role.member,
-        groupRole: GroupRole.member,
-        status: MembershipStatus.active,
-      },
-    });
+    return activateJoiningMember(tx, invite.groupId, userId, membership, participating);
   });
 }

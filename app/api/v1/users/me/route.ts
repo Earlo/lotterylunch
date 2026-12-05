@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/server/auth/session';
-import { handleRoute } from '@/lib/server/http/responses';
+import { handleRoute, readJsonBody } from '@/lib/server/http/responses';
 import { updateUserProfileSchema } from '@/lib/server/schemas/users';
 
 export async function GET() {
@@ -26,7 +26,7 @@ export async function GET() {
 export async function PATCH(req: Request) {
   return handleRoute(async () => {
     const { userId } = await requireUser();
-    const body: unknown = await req.json();
+    const body: unknown = await readJsonBody(req);
     const input = updateUserProfileSchema.parse(body);
 
     return prisma.user.update({

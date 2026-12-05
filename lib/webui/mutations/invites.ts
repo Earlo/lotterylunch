@@ -1,5 +1,5 @@
 import { apiFetch } from '@/lib/webui/api/client';
-import { groupInviteSchema } from '@/lib/webui/api/schemas';
+import { groupInviteSchema, membershipSchema } from '@/lib/webui/api/schemas';
 import type { GroupInvite } from '@/lib/webui/api/types';
 
 export async function createGroupInvite(
@@ -14,8 +14,11 @@ export async function createGroupInvite(
   );
 }
 
-export async function acceptInvite(token: string) {
-  return apiFetch(`/api/v1/invites/${encodeURIComponent(token)}/accept`, {
-    method: 'POST',
-  });
+export async function acceptInvite(token: string, participating = false) {
+  return membershipSchema.parse(
+    await apiFetch(`/api/v1/invites/${encodeURIComponent(token)}/accept`, {
+      method: 'POST',
+      body: JSON.stringify({ participating }),
+    }),
+  );
 }

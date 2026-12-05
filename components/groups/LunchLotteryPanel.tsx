@@ -18,7 +18,7 @@ import {
 import { createCalendarArtifact } from '@/lib/webui/mutations/calendar';
 import { fetchCalendarConnections } from '@/lib/webui/queries/calendar';
 import Link from 'next/link';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 
 function localInputValue(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
@@ -29,16 +29,18 @@ export function LunchLotteryPanel({
   memberships,
   myMembership,
   isAdmin,
-  onMembershipChange,
+  onParticipationChange,
 }: {
   group: GroupDetail;
   memberships: Membership[];
   myMembership: Membership;
   isAdmin: boolean;
-  onMembershipChange: () => Promise<void>;
+  onParticipationChange: (participating: boolean) => void;
 }) {
+  const groupId = group.id;
   const [runs, setRuns] = useState<LunchRun[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -59,48 +61,39 @@ export function LunchLotteryPanel({
       timeZone: group.timezone,
     }).format(new Date(value));
 
-  const loadRuns = useCallback(
-    async (opts?: { signal?: AbortSignal; isCancelled?: () => boolean }) => {
-      try {
-        const [data, connections] = await Promise.all([
-          fetchLunchRuns(group.id, opts?.signal),
-          fetchCalendarConnections(opts?.signal),
-        ]);
-        if (opts?.isCancelled?.()) return;
-        const start = new Date();
-        start.setDate(start.getDate() + 1);
-        start.setHours(0, 0, 0, 0);
-        const end = new Date(start);
-        end.setDate(end.getDate() + 7);
-        setWindowStart((current) => current || localInputValue(start));
-        setWindowEnd((current) => current || localInputValue(end));
-        setBrowserTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone);
-        setRuns(data);
-        setGoogleConnected(
-          connections.some((connection) => connection.provider === 'google' && connection.status === 'connected'),
-        );
-        setError(null);
-      } catch (err) {
-        if (!opts?.isCancelled?.()) setError(getErrorMessage(err, 'Unable to load lunch results.'));
-      } finally {
-        if (!opts?.isCancelled?.()) setLoading(false);
-      }
-    },
-    [group.id],
-  );
-
   useEffect(() => {
     return createCancelableEffect((isCancelled, signal) => {
-      void loadRuns({ isCancelled, signal });
+      void Promise.allSettled([fetchLunchRuns(groupId, signal), fetchCalendarConnections(signal)]).then(
+        ([data, connections]) => {
+          if (isCancelled()) return;
+          const start = new Date();
+          start.setDate(start.getDate() + 1);
+          start.setHours(0, 0, 0, 0);
+          const end = new Date(start);
+          end.setDate(end.getDate() + 7);
+          setWindowStart((current) => current || localInputValue(start));
+          setWindowEnd((current) => current || localInputValue(end));
+          setBrowserTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+          if (data.status === 'fulfilled') setRuns(data.value);
+          else setLoadError(getErrorMessage(data.reason, 'Unable to load lunch results.'));
+          setGoogleConnected(
+            connections.status === 'fulfilled' &&
+              connections.value.some(
+                (connection) => connection.provider === 'google' && connection.status === 'connected',
+              ),
+          );
+          setLoading(false);
+        },
+      );
     });
-  }, [loadRuns]);
+  }, [groupId]);
 
   const toggleParticipation = async () => {
     setBusy(true);
     setMessage(null);
     try {
-      await setLunchParticipation(group.id, !myMembership.participating);
-      await onMembershipChange();
+      const updated = await setLunchParticipation(group.id, !myMembership.participating);
+      onParticipationChange(updated.participating);
       setError(null);
     } catch (err) {
       setError(getErrorMessage(err, 'Unable to update participation.'));
@@ -142,7 +135,6 @@ export function LunchLotteryPanel({
           startsAt: match.scheduledFor,
           endsAt: match.scheduledUntil,
           timezone: group.timezone,
-          ...(group.location ? { location: group.location } : {}),
           notes: `Lunch with ${match.memberIds.map(memberName).join(', ')}`.slice(0, 500),
         }),
       );
@@ -177,30 +169,25 @@ export function LunchLotteryPanel({
         {error ? <Notice role="alert">{error}</Notice> : null}
         {message ? <Notice>{message}</Notice> : null}
         <div className="grid gap-3 text-sm">
+          <output className="font-semibold">
+            {myMembership.participating ? 'You’re in the lottery' : 'You’re out of the lottery'}
+          </output>
           <p>
-            {myMembership.participating
-              ? 'You are participating in future lunch draws.'
-              : 'Join the lottery to be included in future lunch draws.'}{' '}
-            {participantCount} active members have opted in.
+            {participantCount} {participantCount === 1 ? 'member has' : 'members have'} entered future draws.
           </p>
-          <p>
-            Add lunch availability in{' '}
-            <Link href="/portal/settings" className="underline">
-              preferred times
-            </Link>
-            . Weekly times use your profile timezone, and day overrides skip the selected weekly slot. An owner or admin
-            runs each draw.
-          </p>
-          <div>
+          <div className="flex flex-wrap items-center gap-3">
             <Button
-              variant="ghost"
-              disabled={busy || loading}
+              variant={myMembership.participating ? 'ghost' : 'accent'}
+              disabled={busy}
               onClick={() => {
                 void toggleParticipation();
               }}
             >
-              {myMembership.participating ? 'Pause participation' : 'Join lottery'}
+              {myMembership.participating ? 'Pause participation' : 'Join lunch lottery'}
             </Button>
+            <Link href="/portal/settings#availability-settings" className="underline">
+              Set lunch availability
+            </Link>
           </div>
         </div>
         {isAdmin ? (
@@ -269,6 +256,8 @@ export function LunchLotteryPanel({
           <h3 className="text-sm font-semibold">Recent results</h3>
           {loading ? (
             <Notice>Loading lunch results...</Notice>
+          ) : loadError ? (
+            <Notice role="alert">{loadError}</Notice>
           ) : runs.length === 0 ? (
             <p className="text-sm">No draws yet.</p>
           ) : null}
